@@ -1,0 +1,18 @@
+{
+    "dataset_name": "SWE-bench-Lite",
+    "source": "princeton-nlp/SWE-bench_Lite",
+    "source_split": "test",
+    "original_task_count": 300,
+    "selected_task_count": 15,
+    "selected_repositories": [
+        "django/django",
+        "pytest-dev/pytest",
+        "scikit-learn/scikit-learn",
+        "sphinx-doc/sphinx",
+        "sympy/sympy"
+    ],
+    "selection_method": "3 candidates from each of 5 repositories",
+    "random_seed": 42,
+    "selection_status": "Pilot candidates; Docker validation pending",
+    "gold_patch_separation": true
+}
