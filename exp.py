@@ -2,18 +2,28 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
+from pathlib import Path
+
+import pandas as pd
 
 import config
 from log import log
 from process import main as process_main
+from evaluation.swebench_harness import export_predictions_to_jsonl, run_swebench_docker_eval
 logger = log(__name__).get_log_obj()
 
 
 def main(args):
-    with open(args.swe_bench_tasks) as f:
-        swe_bench_tasks = json.load(f)
+    if args.selected_tasks_csv:
+        swe_bench_tasks = pd.read_csv(args.selected_tasks_csv).to_dict(orient="records")
+        logger.info(f"Loaded {len(swe_bench_tasks)} tasks from {args.selected_tasks_csv}")
+    else:
+        with open(args.swe_bench_tasks) as f:
+            swe_bench_tasks = json.load(f)
 
-    if args.idx_list_file_path is not None:
+    # the idx list indexes into the full SWE-bench file, so skip it for a selected-tasks CSV
+    if args.idx_list_file_path is not None and not args.selected_tasks_csv:
         with open(args.idx_list_file_path) as f:
             idx_list = json.load(f)
         swe_bench_tasks = [swe_bench_tasks[idx] for idx in idx_list]
@@ -89,10 +99,9 @@ def main(args):
         shutil.copytree(source_repo_path, target_repo_path, dirs_exist_ok=True)
         logger.info(f"Task {instance_id} copied to {target_repo_path}")
 
-        # checkout to the base_commit
+        # checkout to the base_commit (safe subprocess call instead of os.chdir + os.system)
         base_commit = each_task['base_commit']
-        os.chdir(target_repo_path)
-        os.system(f"git checkout {base_commit}")
+        subprocess.run(["git", "checkout", base_commit], cwd=target_repo_path, check=True)
         logger.info(f"Task {instance_id} checked out to {base_commit}")
 
     logger.info("All tasks checked out to base commit. Now you can see more details at https://loacalhost:8888")
@@ -162,6 +171,17 @@ def main(args):
 
         with open(os.path.join(config.exp_json_result_path, f"{process_args.version}_before_review.json"), "w") as f:
             json.dump(before_review_gen_result_list, f)
+
+    # export predictions as SWE-bench JSONL and optionally run the Docker evaluation
+    if not args.only_find_file_list and args.run_docker_eval:
+        jsonl_path = Path(config.exp_json_result_path) / f"{args.version}.jsonl"
+        export_predictions_to_jsonl(gen_result_list, jsonl_path, str(args.version))
+        logger.info(f"Exported predictions to {jsonl_path}")
+        run_swebench_docker_eval(
+            jsonl_path,
+            run_id=f"magis_{args.version}",
+            instance_ids=[r["instance_id"] for r in gen_result_list],
+        )
     
 
 if __name__ == "__main__":
@@ -181,6 +201,10 @@ if __name__ == "__main__":
     parser.add_argument("--hints_text", action="store_true", help="(Optional) Use hints_text with issue description", default=False)
     parser.add_argument("--only_find_file_list", action="store_true", help="(Optional) finish the process when it generates the candidate_file_list ", default=False)
     parser.add_argument("--bm_top_k", type=int, help="(Optional) Top k for BM25", default=20)
+    parser.add_argument("--selected_tasks_csv", type=str, default=None,
+                        help="(Optional) CSV of selected tasks (e.g. the M1.1 pilot subset); overrides --swe_bench_tasks")
+    parser.add_argument("--run_docker_eval", action="store_true", default=False,
+                        help="(Optional) Export predictions to JSONL and run the SWE-bench Docker evaluation")
     args = parser.parse_args()
     logger = log(__name__).get_log_obj()
     main(args)
