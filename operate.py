@@ -6,6 +6,7 @@ import shlex
 from pygments.lexers import get_lexer_for_filename, ClassNotFound
 
 from log import *
+from sandbox.docker_sandbox import DockerSandbox
 logger = log(__name__).get_log_obj()
 
 
@@ -93,15 +94,28 @@ def check_syntax(file_path):
         return e
 
 class LinuxEnv:
-    def __init__(self, user_directory, GitConfig):
+    def __init__(self, user_directory, GitConfig, use_sandbox=False,
+                 sandbox_image="python:3.11-slim"):
         self.user_directory = user_directory # os.path.abspath() TODO all paths in this file
         if not os.path.exists(self.user_directory):
             os.mkdir(self.user_directory)
         self.git_config = GitConfig
+        self.use_sandbox = use_sandbox
+        self.sandbox_image = sandbox_image
 
-    def bash(self, bash_command, run_directory=None):
+    def bash(self, bash_command, run_directory=None, sandbox=None):
         if run_directory is None:
             run_directory = self.user_directory
+        use_box = self.use_sandbox if sandbox is None else sandbox
+
+        if use_box:
+            # Run inside an isolated Docker container (no network, no host access
+            # except the single mounted repo directory).
+            return DockerSandbox(
+                os.path.abspath(run_directory), image=self.sandbox_image
+            ).run_command(bash_command)
+
+        # Default (backwards-compatible) behaviour: run directly on the host
         os.chdir(run_directory)
         if isinstance(bash_command, str):
             bash_command = shlex.split(bash_command)
