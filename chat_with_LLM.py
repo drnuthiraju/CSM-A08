@@ -15,6 +15,8 @@ except ImportError:
 
 import config
 from log import log
+from llm.provider import LLMProvider, resolve_litellm_model
+from llm.cost_tracker import CostTracker
 logger = log(__name__).get_log_obj()
 
 API_TOKEN = config.API_TOKEN
@@ -22,6 +24,10 @@ API_TOKEN = config.API_TOKEN
 _redis_warning_logged = False
 _gemini_request_lock = threading.Lock()
 _last_gemini_request_at = None
+
+# Tracks token usage and USD cost for every LLM call (M2.4)
+cost_tracker = CostTracker()
+
                     
 class ResponseException(Exception):
     def __init__(self, info_dict):
@@ -89,9 +95,29 @@ def _create_gemini_completion(client, model_name, messages):
         return client.chat.completions.create(model=model_name, messages=messages)
 
 
-def request_api(model_name, user_prompt, system_prompt, channel = "openai",
+def request_api(model_name, user_prompt, system_prompt, channel = "litellm",
                 account_id = config.cloudflare_account_id, gateway=config.cloudflare_gateway):
-    if channel == "openai":
+    global _last_gemini_request_at
+    if channel == "litellm":
+        # M2.1: one entry point for Gemini / OpenAI / Ollama via LiteLLM
+        messages = [{"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}]
+        prov, _ = resolve_litellm_model(model_name)
+        provider = LLMProvider(prov)
+        if prov == "gemini":
+            if not config.GEMINI_API_KEY:
+                raise LLMRequestError("GEMINI_API_KEY is not set in the environment.")
+            # keep the existing Gemini rate-limit throttling
+            with _gemini_request_lock:
+                now = time.monotonic()
+                if _last_gemini_request_at is not None:
+                    wait_seconds = _gemini_min_request_interval_seconds() - (now - _last_gemini_request_at)
+                    if wait_seconds > 0:
+                        time.sleep(wait_seconds)
+                _last_gemini_request_at = time.monotonic()
+                return provider.complete(model_name, messages)
+        return provider.complete(model_name, messages)
+    elif channel == "openai":
         if not API_TOKEN:
             raise LLMRequestError("GEMINI_API_KEY is not set in the environment.")
         client = openai.OpenAI(
@@ -174,8 +200,16 @@ def chat(system_prompt, user_prompt, model_name, output_format = None, use_cache
          db_manager=None, request_index=None):
     response = atomic_chat(system_prompt, user_prompt, model_name=model_name, use_cache=use_cache)
 
+    # M2.4: record token usage and cost for this call
+    usage_rec = None
+    if config.ENABLE_COST_TRACKING:
+        prov, full_model = resolve_litellm_model(model_name)
+        usage_rec = cost_tracker.record_response(prov, full_model, response)
+
     if db_manager is not None and request_index is not None:
         db_manager.add_response(request_index, response)
+        if usage_rec is not None:
+            db_manager.add_cost_record(None, request_index, usage_rec)
     else:
         logger.debug(response)
     try:

@@ -17,3 +17,11 @@ cloudflare_gateway = "" # Edit this to your own gateway
 
 bm25_result_file_path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "exp/SWE-bench/file_name_and_contents.retrieval_with_LLM.jsonl")
 review=False
+
+# Multi-provider LLM configuration (M2.1)
+LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "gemini").lower() # gemini | openai | ollama
+LLM_MODEL = os.environ.get("LLM_MODEL", GEMINI_MODEL)
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", API_TOKEN)
+OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
+ENABLE_COST_TRACKING = os.environ.get("ENABLE_COST_TRACKING", "true").lower() == "true"
