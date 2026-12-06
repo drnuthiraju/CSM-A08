@@ -57,6 +57,13 @@ class DatabaseManager:
                 operate_index INTEGER,
                 task_index INTEGER
             );
+            CREATE TABLE IF NOT EXISTS cost_ledger (
+                cost_index INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_index INTEGER, request_index INTEGER,
+                provider TEXT, model TEXT,
+                prompt_tokens INTEGER, completion_tokens INTEGER,
+                total_tokens INTEGER, cost_usd REAL
+            );
         """)
         self.conn.commit()
 
@@ -132,7 +139,7 @@ class DatabaseManager:
             else: #if "gpt" in response['model']:
                 self.insert_data("INSERT INTO chat_response (response_id, object, created, model, choices, usage, system_fingerprint, request_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", \
                                     (response['id'], response['object'], response['created'], response['model'], json.dumps(response['choices']), json.dumps(response['usage']), \
-                                        response['system_fingerprint'], request_index))
+                                        response.get('system_fingerprint'), request_index))
             row = self.query_data(f"SELECT response_index FROM chat_response WHERE request_index = ?", (request_index,)).fetchone()
             
         role_index = self.query_data(f"SELECT role_index FROM chat_request WHERE request_index = ?", (request_index,)).fetchone()[0]
@@ -149,6 +156,35 @@ class DatabaseManager:
             row = self.query_data(f"SELECT action_index FROM action WHERE action_content = ?", (action_content,)).fetchone()
         self.add_process(4, row[0], task_index)
         return row[0]
+
+    def add_cost_record(self, task_index, request_index, rec):
+        """Store token/cost usage of one LLM call in the cost_ledger table (M2.4)."""
+        if task_index is None and request_index is not None:
+            row = self.query_data(
+                "SELECT a.task_index FROM chat_request r JOIN agent_role a "
+                "ON r.role_index = a.role_index WHERE r.request_index = ?",
+                (request_index,),
+            ).fetchone()
+            if row:
+                task_index = row[0]
+        self.insert_data(
+            "INSERT INTO cost_ledger (task_index, request_index, provider, model, "
+            "prompt_tokens, completion_tokens, total_tokens, cost_usd) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (task_index, request_index, rec.provider, rec.model,
+             rec.prompt_tokens, rec.completion_tokens, rec.total_tokens, rec.cost_usd),
+        )
+
+    def get_task_cost_summary(self, task_index=None):
+        """Total tokens and USD cost for one task (or for everything if task_index is None)."""
+        q = ("SELECT COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), "
+             "COALESCE(SUM(total_tokens),0), COALESCE(SUM(cost_usd),0.0) FROM cost_ledger")
+        if task_index is not None:
+            row = self.query_data(q + " WHERE task_index = ?", (task_index,)).fetchone()
+        else:
+            row = self.query_data(q, ()).fetchone()
+        return {"prompt_tokens": row[0], "completion_tokens": row[1],
+                "total_tokens": row[2], "total_cost_usd": round(row[3], 6)}
     
     def clean_up_process(self, task_index):
         row = self.query_data(f"SELECT process_type, operate_index FROM process WHERE task_index = ?", (task_index,)).fetchall()
