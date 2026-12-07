@@ -25,4 +25,6 @@ log/
 exp/SWE-bench/magis_*/
 exp/SWE-bench/manual_*/
 exp/SWE-bench/team_demo_*/
-
+!expermiments/experiments/M1/dataset/dataset_info.json
+!expermiments/experiments/M1/dataset/evaluation_only/gold_references.json
+evaluation/results/
